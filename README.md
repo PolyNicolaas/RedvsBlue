@@ -2,23 +2,23 @@
 
 ### ▶️ [Play it now in your browser](https://polynicolaas.github.io/RedvsBlue/)
 
-A strategic turn-based game played on a 3D sphere where two players compete to control territory by moving tiles and capturing opponent pieces.
+A turn-based territory game on a 3D sphere: grow, enclose empty space, and let each capture echo across to the far side.
 
 ## 🎮 Game Overview
 
-Red vs Blue is a tactical board game played on various 3D polyhedra (sphere approximations). Players take turns moving their pieces, capturing enemy tiles, and eliminating strategic positions. The game features multiple AI opponents with different strategies and customizable sphere geometries.
+Red vs Blue is a strategy game played on various 3D polyhedra (sphere approximations). Players take turns growing their territory one tile at a time. Enclosing empty space captures it, and every captured tile punches a hole on the opposite side of the sphere.
 
 ## ✨ Features
 
 - **Multiple Sphere Types**: Goldberg (Hexagonal), Triangular, Quad Sphere, Dodecahedron, and Octahedron
-- **AI Opponents**: Random, Greedy, Defensive, and Strategic AI with different play styles
+- **Computer Opponents**: Random, Greedy, Planner (2 moves ahead) and Expert (4 moves ahead)
 - **3D Visualization**: Fully interactive 3D sphere using Three.js
 - **Dynamic Scaling**: Sphere automatically scales to fit any window size or device
 - **Responsive Layout**: Optimized UI with sidebar and prominent sphere display
 - **Smooth Animations**: Color transitions, pulse effects, and particle systems
 - **Sound Effects**: Audio feedback for moves, captures, and eliminations
-- **Customizable Settings**: Adjust detail level, starting tiles, and elimination rules
-- **Auto-Focus Camera**: Automatically rotates to show the current player's position
+- **Customizable Settings**: Sphere shape, size and starting tiles
+- **Auto-Focus Camera**: Turns the sphere to show where the current player can grow
 
 ## 🚀 Getting Started
 
@@ -74,40 +74,32 @@ npm run preview
 
 ### Game Rules
 
-1. **Select a Tile**: Click one of your colored tiles to select it
-2. **Choose an Action**:
-   - **Move** (Green): Move to an adjacent empty tile. This captures all adjacent enemy tiles!
-   - **Eliminate** (Orange): Remove the empty tile on the opposite side of the sphere
-3. **Captures**: When you move, all adjacent enemy tiles become yours
-4. **Surrounded Territory**: Empty tiles that only touch your tiles automatically become yours
-5. **Win Condition**: Force your opponent into a position where they cannot move or eliminate
+1. **Setup**: Each player starts with 3 tiles, Red at the top and Blue at the bottom. Red goes first.
+2. **Grow**: On your turn, claim one empty tile next to any of your tiles. That's the only move.
+3. **Capture**: Any empty area that touches only your tiles becomes yours. Eliminated tiles don't count as touching anyone.
+4. **Echo**: Every tile you capture eliminates the empty tile directly opposite it on the sphere. Eliminated tiles are permanent holes.
+5. **End**: When the player to move has nowhere to grow, the game ends. Most tiles wins; Blue wins a tie, since Red moved first.
 
 ### Controls
 
-- **Mouse**: Click and drag to rotate the sphere
-- **Touch**: Swipe on mobile devices to rotate
+- **Mouse**: Click and drag to rotate the sphere; hover a green tile to preview it, click to grow
+- **Touch**: Swipe to rotate; tap a green tile to preview, tap again to grow
 - **Keyboard**: Use arrow keys or WASD to rotate
-- **Tile Selection**: Click on tiles to select and move
-- **Window Resize**: Sphere automatically scales to fit your window size
+- **Undo**: Takes back your last move
 
 ### Game Settings
 
-- **Sphere Type**: Choose from different geometric shapes
-- **Detail Level**: Adjust subdivision (more detail = more tiles)
+- **Opponent**: The computer or a friend on the same device
+- **Sphere Type** and **Size**: Choose the shape and number of tiles
 - **Starting Tiles**: Number of initial tiles per player (1-8)
-- **Elimination Mode**:
-  - **Exact**: Only eliminates the precise antipodal tile
-  - **Nearest**: Eliminates the closest tile to the antipodal point
-- **Player Types**: Set each player as Human or one of 4 AI types
-- **Sound**: Toggle sound effects on/off
-- **Auto-Focus**: Automatically rotate camera to current player
+- **Sound** and **Auto-Focus**: Toggle in game
 
-### AI Types
+### Computer Opponents
 
-- **Random**: Makes random valid moves
-- **Greedy**: Maximizes immediate tile count
-- **Defensive**: Balances offense with limiting opponent moves
-- **Strategic**: Considers both territory control and move options
+- **Random**: Grows anywhere
+- **Greedy**: Takes whatever gains most right now
+- **Planner**: Looks 2 moves ahead
+- **Expert**: Looks 4 moves ahead
 
 ## 🛠️ Technology Stack
 
@@ -122,7 +114,8 @@ npm run preview
 ```
 RedvsBlue/
 ├── src/
-│   ├── App.jsx          # Main game component
+│   ├── App.jsx          # Main game component (3D view, menus)
+│   ├── rules.js         # Game rules and computer opponents
 │   └── main.jsx         # React entry point
 ├── index.html           # HTML template
 ├── package.json         # Dependencies and scripts
@@ -135,10 +128,10 @@ RedvsBlue/
 - **Red**: Red player tiles
 - **Blue**: Blue player tiles
 - **Gray**: Empty tiles
-- **Yellow**: Currently selected tile
-- **Green**: Valid move destination
-- **Orange**: Valid elimination target
-- **Black**: Eliminated tiles (removed from play)
+- **Green**: Where you can grow
+- **Light red / light blue**: Tiles the hovered move would capture
+- **Orange**: Tiles the hovered move's echo would eliminate
+- Missing tiles are holes (eliminated)
 
 ## 🐛 Troubleshooting
 
@@ -163,11 +156,10 @@ RedvsBlue/
 
 ## 🎮 Strategy Tips
 
-1. **Control the Center**: Tiles in the middle have more adjacent tiles for captures
-2. **Think Ahead**: Plan your moves to set up multiple captures
-3. **Use Elimination Wisely**: Eliminating strategic tiles can block opponent expansion
-4. **Surround Territory**: Create pockets of empty space that only touch your tiles
-5. **Count Available Moves**: Sometimes winning means limiting opponent options, not just capturing tiles
+1. **Enclose early**: Small pockets are quick to close off and capture
+2. **Watch the echo**: A capture near you removes empty tiles near your opponent's side, which can shrink their space
+3. **Don't leave gaps**: An empty area that touches both colours belongs to nobody, so close it off before your opponent touches it
+4. **Think ahead**: The Expert looks 4 moves ahead, so set up enclosures it can't block in time
 
 ## 📝 License
 

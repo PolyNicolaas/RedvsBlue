@@ -6,6 +6,15 @@ import React, {
   useMemo,
 } from "react";
 import * as THREE from "three";
+import {
+  buildAntipodes,
+  growthMoves,
+  applyGrowth,
+  countTiles,
+  finalResult,
+  AI_LEVELS,
+  chooseGrowth,
+} from "./rules";
 
 // ============ UTILITY FUNCTIONS ============
 const normalize = (v) => {
@@ -363,18 +372,7 @@ const getNeighbors = (faceIdx, faces) => {
 };
 
 // ============ AI LOGIC ============
-const AI_TYPES = {
-  random: { name: "Random", blurb: "Plays any legal move. Good for learning." },
-  greedy: { name: "Greedy", blurb: "Grabs as many tiles as it can right now." },
-  defensive: {
-    name: "Defensive",
-    blurb: "Takes tiles while boxing you in.",
-  },
-  strategic: {
-    name: "Strategic",
-    blurb: "Weighs territory and freedom to move.",
-  },
-};
+const AI_TYPES = AI_LEVELS;
 
 const SIZE_OPTIONS = [
   { label: "Small", detail: 1 },
@@ -391,13 +389,16 @@ const MENU_DEFAULTS = {
   sphereType: "goldberg",
   detail: 2,
   startingTiles: 3,
-  exactElimination: true,
 };
 
 const loadMenuSettings = () => {
   try {
     const raw = localStorage.getItem("redvsblue-menu");
-    if (raw) return { ...MENU_DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const saved = { ...MENU_DEFAULTS, ...JSON.parse(raw) };
+      if (!AI_LEVELS[saved.ai]) saved.ai = MENU_DEFAULTS.ai;
+      return saved;
+    }
   } catch (e) {}
   return { ...MENU_DEFAULTS };
 };
@@ -417,202 +418,6 @@ const tileCountFor = (type, detail) => {
     octahedron: [8, 32, 128, 512],
   };
   return counts[type]?.[detail] ?? null;
-};
-
-const getValidMoves = (player, states, neighborMap) => {
-  const moves = [];
-  states.forEach((state, idx) => {
-    if (state === player) {
-      (neighborMap[idx] || []).forEach((neighborIdx) => {
-        if (states[neighborIdx] === "empty") {
-          moves.push({ type: "move", from: idx, to: neighborIdx });
-        }
-      });
-    }
-  });
-  return moves;
-};
-
-const getEliminatable = (player, states, polyData, exactElimination) => {
-  if (!polyData) return [];
-
-  const playerTiles = states
-    .map((state, idx) => ({ state, idx, pos: polyData.facePositions[idx] }))
-    .filter((t) => t.state === player);
-
-  const numFaces = polyData.faces.length;
-  const avgTileRadius = Math.sqrt((4 * Math.PI) / numFaces) / 2;
-  const exactThreshold = avgTileRadius * 1.5;
-
-  const eliminatable = new Set();
-
-  playerTiles.forEach((playerTile) => {
-    const antipodal = [
-      -playerTile.pos[0],
-      -playerTile.pos[1],
-      -playerTile.pos[2],
-    ];
-
-    let closestIdx = -1;
-    let closestDist = Infinity;
-
-    states.forEach((state, idx) => {
-      if (state !== "empty") return;
-      const pos = polyData.facePositions[idx];
-      const dist = Math.sqrt(
-        Math.pow(pos[0] - antipodal[0], 2) +
-          Math.pow(pos[1] - antipodal[1], 2) +
-          Math.pow(pos[2] - antipodal[2], 2),
-      );
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestIdx = idx;
-      }
-    });
-
-    if (closestIdx !== -1) {
-      if (exactElimination) {
-        if (closestDist < exactThreshold) eliminatable.add(closestIdx);
-      } else {
-        eliminatable.add(closestIdx);
-      }
-    }
-  });
-
-  return Array.from(eliminatable).map((idx) => ({
-    type: "eliminate",
-    target: idx,
-  }));
-};
-
-const simulateMove = (states, from, to, player, neighborMap) => {
-  const newStates = [...states];
-  const opponent = player === "red" ? "blue" : "red";
-
-  newStates[from] = "empty";
-  newStates[to] = player;
-
-  (neighborMap[to] || []).forEach((neighborIdx) => {
-    if (newStates[neighborIdx] === opponent) {
-      newStates[neighborIdx] = player;
-    }
-  });
-
-  return newStates;
-};
-
-const makeAIMove = (
-  aiType,
-  player,
-  states,
-  neighborMap,
-  polyData,
-  exactElimination,
-) => {
-  const moves = getValidMoves(player, states, neighborMap);
-  const eliminations = getEliminatable(
-    player,
-    states,
-    polyData,
-    exactElimination,
-  );
-  const allActions = [...moves, ...eliminations];
-
-  if (allActions.length === 0) return null;
-
-  if (aiType === "random") {
-    return allActions[Math.floor(Math.random() * allActions.length)];
-  }
-
-  if (aiType === "greedy") {
-    let bestAction = null;
-    let bestScore = -Infinity;
-
-    for (const action of allActions) {
-      let newStates;
-      if (action.type === "move") {
-        newStates = simulateMove(
-          states,
-          action.from,
-          action.to,
-          player,
-          neighborMap,
-        );
-      } else {
-        newStates = [...states];
-        newStates[action.target] = "eliminated";
-      }
-      const score = newStates.filter((s) => s === player).length;
-      if (score > bestScore) {
-        bestScore = score;
-        bestAction = action;
-      }
-    }
-    return bestAction;
-  }
-
-  if (aiType === "defensive") {
-    const opponent = player === "red" ? "blue" : "red";
-    let bestAction = null;
-    let bestScore = -Infinity;
-
-    for (const action of allActions) {
-      let newStates;
-      if (action.type === "move") {
-        newStates = simulateMove(
-          states,
-          action.from,
-          action.to,
-          player,
-          neighborMap,
-        );
-      } else {
-        newStates = [...states];
-        newStates[action.target] = "eliminated";
-      }
-      const myTiles = newStates.filter((s) => s === player).length;
-      const theirMoves = getValidMoves(opponent, newStates, neighborMap).length;
-      const score = myTiles * 10 - theirMoves;
-      if (score > bestScore) {
-        bestScore = score;
-        bestAction = action;
-      }
-    }
-    return bestAction;
-  }
-
-  // Strategic: balanced approach
-  const opponent = player === "red" ? "blue" : "red";
-  let bestAction = null;
-  let bestScore = -Infinity;
-
-  for (const action of allActions) {
-    let newStates;
-    if (action.type === "move") {
-      newStates = simulateMove(
-        states,
-        action.from,
-        action.to,
-        player,
-        neighborMap,
-      );
-    } else {
-      newStates = [...states];
-      newStates[action.target] = "eliminated";
-    }
-
-    const myTiles = newStates.filter((s) => s === player).length;
-    const theirTiles = newStates.filter((s) => s === opponent).length;
-    const myMoves = getValidMoves(player, newStates, neighborMap).length;
-    const theirMoves = getValidMoves(opponent, newStates, neighborMap).length;
-
-    const score = (myTiles - theirTiles) * 10 + (myMoves - theirMoves) * 2;
-    if (score > bestScore) {
-      bestScore = score;
-      bestAction = action;
-    }
-  }
-  return bestAction;
 };
 
 // ============ COLOR CONSTANTS ============
@@ -647,17 +452,15 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
   const [neighbors, setNeighbors] = useState([]);
   const [tileStates, setTileStates] = useState([]);
   const [currentPlayer, setCurrentPlayer] = useState("red");
-  const [selectedTile, setSelectedTile] = useState(null);
   const [gameOver, setGameOver] = useState(false);
   const [winner, setWinner] = useState(null);
-  const [message, setMessage] = useState("Red's turn: Select a tile");
+  const [message, setMessage] = useState("Red's turn");
   const [isInitialized, setIsInitialized] = useState(false);
 
   // Settings
   const [sphereType, setSphereType] = useState("goldberg");
   const [subdivisions, setSubdivisions] = useState(2);
   const [startingTiles, setStartingTiles] = useState(3);
-  const [exactElimination, setExactElimination] = useState(true);
   const [redPlayer, setRedPlayer] = useState("human");
   const [bluePlayer, setBluePlayer] = useState("human");
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -678,11 +481,9 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
   const [hoverTile, setHoverTile] = useState(null);
   const [touchPreviewTile, setTouchPreviewTile] = useState(null);
   const [chipPos, setChipPos] = useState(null);
-  const [lookingAtStrike, setLookingAtStrike] = useState(false);
   const historyRef = useRef([]);
   const [historyLen, setHistoryLen] = useState(0);
   const previewRef = useRef(null);
-  const strikeMarkerRef = useRef(null);
 
   // Sound effects
   const playSound = useCallback(
@@ -806,25 +607,47 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
   }, []);
 
   // Get player centroid for camera rotation
+  // Where auto-focus should turn: the tiles this player can grow onto
+  // (falling back to their own tiles when they have none)
+  const neighborsRef = useRef([]);
   const getPlayerCentroid = useCallback((player, states, data) => {
     if (!data) return null;
-    const tiles = states
-      .map((s, i) => ({ s, i }))
-      .filter((t) => t.s === player);
-    if (tiles.length === 0) return null;
-
-    const c = [0, 0, 0];
-    tiles.forEach((t) => {
-      const pos = data.facePositions[t.i];
-      c[0] += pos[0];
-      c[1] += pos[1];
-      c[2] += pos[2];
+    const avg = (idxs) => {
+      const c = [0, 0, 0];
+      idxs.forEach((i) => {
+        const pos = data.facePositions[i];
+        c[0] += pos[0];
+        c[1] += pos[1];
+        c[2] += pos[2];
+      });
+      const len = Math.hypot(c[0], c[1], c[2]) / idxs.length;
+      return { c, len };
+    };
+    const norm = (c) => {
+      const l = Math.hypot(c[0], c[1], c[2]);
+      return l > 0 ? [c[0] / l, c[1] / l, c[2] / l] : [0, 0, 1];
+    };
+    const own = states.map((s, i) => (s === player ? i : -1)).filter((i) => i >= 0);
+    if (own.length === 0) return null;
+    const nbs = neighborsRef.current;
+    const frontier = nbs.length ? growthMoves(player, states, nbs) : [];
+    if (frontier.length === 0) return norm(avg(own).c);
+    const f = avg(frontier);
+    // Frontier mostly on one side: face its middle
+    if (f.len > 0.35) return norm(f.c);
+    // Spread around the sphere: face the open tile nearest the player's tiles
+    const o = norm(avg(own).c);
+    let best = frontier[0];
+    let bestDot = -Infinity;
+    frontier.forEach((i) => {
+      const [x, y, z] = data.facePositions[i];
+      const d = (x * o[0] + y * o[1] + z * o[2]) / Math.hypot(x, y, z);
+      if (d > bestDot) {
+        bestDot = d;
+        best = i;
+      }
     });
-    c[0] /= tiles.length;
-    c[1] /= tiles.length;
-    c[2] /= tiles.length;
-    const len = Math.sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-    return len > 0 ? [c[0] / len, c[1] / len, c[2] / len] : [0, 0, 1];
+    return norm(data.facePositions[best]);
   }, []);
 
   // Rotate to face point
@@ -853,60 +676,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     animateRotation();
   }, []);
 
-  // Check for encirclement captures
-  const checkCaptures = useCallback((states, neighborMap) => {
-    let newStates = [...states];
-    let changed = true;
-
-    while (changed) {
-      changed = false;
-      for (const player of ["red", "blue"]) {
-        const visited = new Set();
-
-        for (let i = 0; i < newStates.length; i++) {
-          if (newStates[i] !== "empty" || visited.has(i)) continue;
-
-          const group = [];
-          const queue = [i];
-          let touchesOpponent = false;
-          let touchesPlayer = false;
-
-          while (queue.length > 0) {
-            const current = queue.shift();
-            if (visited.has(current)) continue;
-
-            if (newStates[current] === "empty") {
-              visited.add(current);
-              group.push(current);
-
-              for (const neighbor of neighborMap[current] || []) {
-                if (newStates[neighbor] === "empty" && !visited.has(neighbor)) {
-                  queue.push(neighbor);
-                } else if (newStates[neighbor] === player) {
-                  touchesPlayer = true;
-                } else if (
-                  newStates[neighbor] !== "empty" &&
-                  newStates[neighbor] !== "eliminated"
-                ) {
-                  touchesOpponent = true;
-                }
-              }
-            }
-          }
-
-          if (group.length > 0 && touchesPlayer && !touchesOpponent) {
-            for (const idx of group) {
-              newStates[idx] = player;
-              changed = true;
-            }
-          }
-        }
-        if (changed) break;
-      }
-    }
-    return newStates;
-  }, []);
-
   // Initialize game state
   const initGame = useCallback((type, subs, startTiles) => {
     const data = generateSphere(type, subs);
@@ -916,6 +685,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
       getNeighbors(idx, data.faces),
     );
     setNeighbors(neighborMap);
+    neighborsRef.current = neighborMap;
 
     const states = new Array(data.faces.length).fill("empty");
     const facesByY = data.facePositions
@@ -932,10 +702,9 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
 
     setTileStates(states);
     setCurrentPlayer("red");
-    setSelectedTile(null);
     setGameOver(false);
     setWinner(null);
-    setMessage("Red's turn: Select a tile");
+    setMessage("Red's turn");
     setTurnCount(0);
     aiThinkingRef.current = false;
     setAiThinking(false);
@@ -944,7 +713,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     setHistoryLen(0);
     setHoverTile(null);
     setTouchPreviewTile(null);
-    setLookingAtStrike(false);
 
     // Reset animation states
     tileAnimationsRef.current = [];
@@ -997,14 +765,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
       // Slow idle spin behind the start menu
       if (screenRef.current === "menu") {
         sphereGroup.rotation.y += 0.0025;
-      }
-      // Pulse the strike-target ring
-      const marker = strikeMarkerRef.current;
-      if (marker) {
-        const t = performance.now() / 1000;
-        const k = 1 + 0.12 * Math.sin(t * 5);
-        marker.scale.setScalar(k);
-        marker.material.opacity = 0.65 + 0.3 * Math.sin(t * 5);
       }
       renderer.render(scene, camera);
     };
@@ -1169,166 +929,55 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     meshesRef.current.coreMesh = core;
   }, [polyData, isInitialized]);
 
-  // Get eliminatable tile for a specific source
-  const getEliminatableFromTile = useCallback(
-    (sourceIdx, states) => {
-      if (!polyData || states[sourceIdx] !== currentPlayer) return null;
+  // The tile directly opposite each tile (for the echo)
+  const antipodes = useMemo(
+    () => (polyData ? buildAntipodes(polyData.facePositions) : []),
+    [polyData],
+  );
 
-      const sourcePos = polyData.facePositions[sourceIdx];
-      const antipodal = [-sourcePos[0], -sourcePos[1], -sourcePos[2]];
+  const humanToMove =
+    screen === "game" &&
+    !gameOver &&
+    (currentPlayer === "red" ? redPlayer : bluePlayer) === "human";
 
-      const numFaces = polyData.faces.length;
-      const avgTileRadius = Math.sqrt((4 * Math.PI) / numFaces) / 2;
-      const exactThreshold = avgTileRadius * 1.5;
-
-      let closestIdx = -1;
-      let closestDist = Infinity;
-
-      states.forEach((s, idx) => {
-        if (s !== "empty") return;
-        const pos = polyData.facePositions[idx];
-        const dist = Math.sqrt(
-          Math.pow(pos[0] - antipodal[0], 2) +
-            Math.pow(pos[1] - antipodal[1], 2) +
-            Math.pow(pos[2] - antipodal[2], 2),
-        );
-        if (dist < closestDist) {
-          closestDist = dist;
-          closestIdx = idx;
-        }
-      });
-
-      if (closestIdx !== -1) {
-        if (exactElimination) {
-          return closestDist < exactThreshold ? closestIdx : null;
-        }
-        return closestIdx;
-      }
-      return null;
-    },
-    [polyData, currentPlayer, exactElimination],
+  // Empty tiles the current human player can grow onto
+  const growable = useMemo(
+    () =>
+      humanToMove && neighbors.length
+        ? new Set(growthMoves(currentPlayer, tileStates, neighbors))
+        : new Set(),
+    [humanToMove, currentPlayer, tileStates, neighbors],
   );
 
   // Which empty tile is being previewed (mouse hover, or first tap on touch)
   const previewTarget = touchPreviewTile ?? hoverTile;
 
-  // Work out what the hovered action would do, using the real rules
+  // Work out what growing on the hovered tile would do, using the real rules
   const preview = useMemo(() => {
-    if (
-      selectedTile === null ||
-      previewTarget === null ||
-      !polyData ||
-      tileStates[previewTarget] !== "empty"
-    )
-      return null;
-
+    if (previewTarget === null || !growable.has(previewTarget)) return null;
     const player = currentPlayer;
-    const opponent = player === "red" ? "blue" : "red";
-    let kind = null;
-    let next = [...tileStates];
-
-    if (neighbors[selectedTile]?.includes(previewTarget)) {
-      kind = "move";
-      next[selectedTile] = "empty";
-      next[previewTarget] = player;
-      (neighbors[previewTarget] || []).forEach((idx) => {
-        if (next[idx] === opponent) next[idx] = player;
-      });
-    } else if (
-      previewTarget === getEliminatableFromTile(selectedTile, tileStates)
-    ) {
-      kind = "strike";
-      next[previewTarget] = "eliminated";
-    } else {
-      return null;
-    }
-
-    next = checkCaptures(next, neighbors);
-
+    const r = applyGrowth(tileStates, previewTarget, player, neighbors, antipodes);
     const changes = new Map();
-    let captured = 0;
-    let territory = 0;
-    let theirGain = 0;
-    next.forEach((s, idx) => {
-      if (idx === previewTarget || idx === selectedTile) return;
-      if (s === tileStates[idx]) return;
-      if (s === player) {
-        changes.set(idx, player);
-        if (tileStates[idx] === opponent) captured++;
-        else territory++;
-      } else if (s === opponent) {
-        changes.set(idx, opponent);
-        theirGain++;
-      }
-    });
-
-    const oppCanAct =
-      getValidMoves(opponent, next, neighbors).length > 0 ||
-      getEliminatable(opponent, next, polyData, exactElimination).length > 0;
-
+    r.captured.forEach((idx) => changes.set(idx, player));
+    const holes = new Set(r.eliminated);
+    const opponent = player === "red" ? "blue" : "red";
+    const ends = growthMoves(opponent, r.states, neighbors).length === 0;
+    const result = ends ? finalResult(r.states) : null;
     return {
-      kind,
+      kind: "move",
       target: previewTarget,
       changes,
-      captured,
-      territory,
-      theirGain,
-      wins: !oppCanAct,
+      holes,
+      captured: r.captured.length,
+      eliminated: r.eliminated.length,
+      wins: !!result && result.winner === player,
+      endsGame: ends,
     };
-  }, [
-    selectedTile,
-    previewTarget,
-    polyData,
-    tileStates,
-    currentPlayer,
-    neighbors,
-    getEliminatableFromTile,
-    checkCaptures,
-    exactElimination,
-  ]);
+  }, [previewTarget, growable, currentPlayer, tileStates, neighbors, antipodes]);
 
   useEffect(() => {
     previewRef.current = preview;
   }, [preview]);
-
-  // The strike target for the selected tile (null if it has none)
-  const strikeTarget = useMemo(
-    () =>
-      selectedTile !== null
-        ? getEliminatableFromTile(selectedTile, tileStates)
-        : null,
-    [selectedTile, tileStates, getEliminatableFromTile],
-  );
-
-  // Pulsing ring on the strike target, so it can be found on the far side
-  useEffect(() => {
-    const group = sphereGroupRef.current;
-    if (strikeMarkerRef.current && group) {
-      group.remove(strikeMarkerRef.current);
-      strikeMarkerRef.current.geometry.dispose();
-      strikeMarkerRef.current.material.dispose();
-      strikeMarkerRef.current = null;
-    }
-    if (strikeTarget === null || !polyData || !group) return;
-
-    const r = Math.sqrt((4 * Math.PI) / polyData.faces.length) / 2;
-    const geometry = new THREE.RingGeometry(r * 0.5, r * 0.72, 40);
-    const material = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(geometry, material);
-    const n = new THREE.Vector3(...polyData.facePositions[strikeTarget]);
-    n.normalize();
-    ring.position.copy(n.clone().multiplyScalar(1.015));
-    ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-    ring.renderOrder = 2;
-    group.add(ring);
-    strikeMarkerRef.current = ring;
-  }, [strikeTarget, polyData]);
 
   // Screen position for the floating preview label
   useEffect(() => {
@@ -1361,10 +1010,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
       return;
 
     const prevStates = prevTileStatesRef.current;
-    const eliminatableIdx =
-      selectedTile !== null
-        ? getEliminatableFromTile(selectedTile, tileStates)
-        : null;
 
     tileStates.forEach((state, faceIdx) => {
       const anim = tileAnimationsRef.current[faceIdx];
@@ -1393,27 +1038,22 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
 
       // Calculate target color
       let targetHex = COLORS.empty;
-      if (faceIdx === selectedTile) {
-        targetHex = COLORS.selected;
-      } else if (state === "red") {
+      if (state === "red") {
         targetHex = COLORS.red;
       } else if (state === "blue") {
         targetHex = COLORS.blue;
       } else if (state === "eliminated") {
         targetHex = COLORS.eliminated;
-      } else if (selectedTile !== null && state === "empty") {
-        if (neighbors[selectedTile]?.includes(faceIdx)) {
-          targetHex = COLORS.validMove;
-        } else if (faceIdx === eliminatableIdx) {
-          targetHex = COLORS.eliminatable;
-        }
+      } else if (growable.has(faceIdx)) {
+        targetHex = COLORS.validMove;
       }
-      // Preview: tiles that would change hands if the hovered action is played
+      // Preview: what the hovered growth would capture, and the echo holes
       if (preview && faceIdx === preview.target) {
-        targetHex = preview.kind === "move" ? 0x4ade80 : 0xfdba74;
-      } else if (preview && faceIdx !== selectedTile) {
+        targetHex = 0x4ade80;
+      } else if (preview) {
         const gainer = preview.changes.get(faceIdx);
         if (gainer) targetHex = PREVIEW_COLORS[gainer];
+        else if (preview.holes.has(faceIdx)) targetHex = COLORS.eliminatable;
       }
 
       anim.targetColor.setHex(targetHex);
@@ -1422,9 +1062,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     prevTileStatesRef.current = [...tileStates];
   }, [
     tileStates,
-    selectedTile,
-    neighbors,
-    getEliminatableFromTile,
+    growable,
     polyData,
     spawnParticles,
     preview,
@@ -1486,7 +1124,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
 
         // Gentle blink on tiles shown in the move preview
         const pv = previewRef.current;
-        if (pv && pv.changes.has(faceIdx)) {
+        if (pv && (pv.changes.has(faceIdx) || pv.holes.has(faceIdx))) {
           emissiveIntensity = Math.max(
             emissiveIntensity,
             0.12 + 0.12 * Math.sin(performance.now() / 120),
@@ -1567,59 +1205,40 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     };
   }, [tileStates]);
 
-  // Check if player can move
-  const canMove = useCallback(
-    (player, states) => {
-      const moves = getValidMoves(player, states, neighbors);
-      const elims = getEliminatable(player, states, polyData, exactElimination);
-      return moves.length > 0 || elims.length > 0;
-    },
-    [neighbors, polyData, exactElimination],
-  );
-
-  // Execute a move (used by both human and AI)
+  // Play a growth (used by both human and computer)
   const executeMove = useCallback(
-    (action, player, currentStates) => {
+    (tile, player, currentStates) => {
       historyRef.current.push({ states: [...currentStates], player });
       setHistoryLen(historyRef.current.length);
       setTouchPreviewTile(null);
       setHoverTile(null);
-      setLookingAtStrike(false);
-      let newStates = [...currentStates];
-      const opponent = player === "red" ? "blue" : "red";
-      let captured = false;
 
-      if (action.type === "move") {
-        newStates[action.from] = "empty";
-        newStates[action.to] = player;
+      const r = applyGrowth(currentStates, tile, player, neighbors, antipodes);
+      const newStates = r.states;
+      playSound(r.captured.length ? "capture" : "move");
+      if (r.eliminated.length) setTimeout(() => playSound("eliminate"), 180);
 
-        (neighbors[action.to] || []).forEach((idx) => {
-          if (newStates[idx] === opponent) {
-            newStates[idx] = player;
-            captured = true;
-          }
-        });
-
-        playSound(captured ? "capture" : "move");
-      } else if (action.type === "eliminate") {
-        newStates[action.target] = "eliminated";
-        playSound("eliminate");
-      }
-
-      newStates = checkCaptures(newStates, neighbors);
       setTurnCount((t) => t + 1);
-
       const nextPlayer = player === "red" ? "blue" : "red";
 
-      if (!canMove(nextPlayer, newStates)) {
+      if (growthMoves(nextPlayer, newStates, neighbors).length === 0) {
+        const res = finalResult(newStates);
         setGameOver(true);
-        setWinner(player);
-        setMessage(`${player === "red" ? "Red" : "Blue"} wins!`);
+        setWinner(res.winner);
+        setMessage(
+          res.tie
+            ? `Tie ${res.red}–${res.blue} · Blue wins ties`
+            : `${res.winner === "red" ? "Red" : "Blue"} wins ${Math.max(res.red, res.blue)}–${Math.min(res.red, res.blue)}`,
+        );
         playSound("win");
       } else {
         setCurrentPlayer(nextPlayer);
-        setMessage(`${nextPlayer === "red" ? "Red" : "Blue"}'s turn`);
-
+        const parts = [];
+        if (r.captured.length) parts.push(`captured ${r.captured.length}`);
+        if (r.eliminated.length) parts.push(`echo removed ${r.eliminated.length}`);
+        setMessage(
+          `${nextPlayer === "red" ? "Red" : "Blue"}'s turn${parts.length ? ` · ${player === "red" ? "Red" : "Blue"} ${parts.join(", ")}` : ""}`,
+        );
         if (autoRotate) {
           const centroid = getPlayerCentroid(nextPlayer, newStates, polyData);
           if (centroid) rotateToFace(centroid);
@@ -1627,14 +1246,12 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
       }
 
       setTileStates(newStates);
-      setSelectedTile(null);
       aiThinkingRef.current = false;
       setAiThinking(false);
     },
     [
       neighbors,
-      checkCaptures,
-      canMove,
+      antipodes,
       playSound,
       autoRotate,
       getPlayerCentroid,
@@ -1667,26 +1284,19 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
       const playerSnapshot = currentPlayer;
 
       aiTimeoutRef.current = setTimeout(() => {
-        const action = makeAIMove(
+        const tile = chooseGrowth(
           playerType,
           playerSnapshot,
           statesSnapshot,
           neighbors,
-          polyData,
-          exactElimination,
+          antipodes,
         );
-
-        if (action) {
-          executeMove(action, playerSnapshot, statesSnapshot);
-        } else {
-          const opponent = playerSnapshot === "red" ? "blue" : "red";
-          setGameOver(true);
-          setWinner(opponent);
-          setMessage(`${opponent === "red" ? "Red" : "Blue"} wins!`);
+        if (tile !== null) executeMove(tile, playerSnapshot, statesSnapshot);
+        else {
           aiThinkingRef.current = false;
           setAiThinking(false);
         }
-      }, 600);
+      }, 500);
     }
   }, [
     currentPlayer,
@@ -1696,7 +1306,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     tileStates,
     neighbors,
     polyData,
-    exactElimination,
+    antipodes,
     executeMove,
     screen,
   ]);
@@ -1736,13 +1346,8 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
 
   const handleMouseMove = (e) => {
     if (!isDragging.current) {
-      // Hover preview (only useful while one of your tiles is selected)
-      if (
-        screen === "game" &&
-        !gameOver &&
-        selectedTile !== null &&
-        isHumanTurn()
-      ) {
+      // Hover preview of what growing on a tile would do
+      if (screen === "game" && !gameOver && isHumanTurn()) {
         const idx = pickTile(e.clientX, e.clientY);
         if (idx !== hoverTile) setHoverTile(idx);
       } else if (hoverTile !== null) {
@@ -1803,67 +1408,18 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
   };
 
   const handleTileClick = (faceIdx, isTouch = false) => {
-    const state = tileStates[faceIdx];
-    setLookingAtStrike(false);
-
-    if (selectedTile === null) {
-      if (state === currentPlayer) {
-        setSelectedTile(faceIdx);
-        setMessage(
-          `${currentPlayer === "red" ? "Red" : "Blue"}: Choose move or eliminate`,
-        );
-        playSound("select");
-      }
-      return;
-    }
-
-    if (faceIdx === selectedTile) {
-      setSelectedTile(null);
+    if (!growable.has(faceIdx)) {
       setTouchPreviewTile(null);
-      setMessage(`${currentPlayer === "red" ? "Red" : "Blue"}'s turn`);
       return;
     }
-
-    if (state === currentPlayer) {
-      setSelectedTile(faceIdx);
-      setTouchPreviewTile(null);
-      playSound("select");
-      return;
-    }
-
-    const isValidMove =
-      neighbors[selectedTile]?.includes(faceIdx) && state === "empty";
-    const eliminatableIdx = getEliminatableFromTile(selectedTile, tileStates);
-
     // On touch screens there is no hover, so the first tap previews
     // and a second tap on the same tile confirms.
-    if (
-      isTouch &&
-      (isValidMove || faceIdx === eliminatableIdx) &&
-      touchPreviewTile !== faceIdx
-    ) {
+    if (isTouch && touchPreviewTile !== faceIdx) {
       setTouchPreviewTile(faceIdx);
       playSound("select");
       return;
     }
-
-    if (isValidMove) {
-      executeMove(
-        { type: "move", from: selectedTile, to: faceIdx },
-        currentPlayer,
-        tileStates,
-      );
-    } else if (faceIdx === eliminatableIdx) {
-      executeMove(
-        { type: "eliminate", target: faceIdx },
-        currentPlayer,
-        tileStates,
-      );
-    } else {
-      setSelectedTile(null);
-      setTouchPreviewTile(null);
-      setMessage(`${currentPlayer === "red" ? "Red" : "Blue"}'s turn`);
-    }
+    executeMove(faceIdx, currentPlayer, tileStates);
   };
 
   // Touch handlers
@@ -2006,7 +1562,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     setSphereType(cfg.sphereType);
     setSubdivisions(cfg.detail);
     setStartingTiles(cfg.startingTiles);
-    setExactElimination(cfg.exactElimination);
     if (sphereGroupRef.current) sphereGroupRef.current.rotation.set(0, 0, 0);
 
     const { data, states } = initGame(
@@ -2034,7 +1589,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     if (aiTimeoutRef.current) clearTimeout(aiTimeoutRef.current);
     aiThinkingRef.current = false;
     setAiThinking(false);
-    setSelectedTile(null);
     setTouchPreviewTile(null);
     setHoverTile(null);
     screenRef.current = "menu";
@@ -2073,10 +1627,8 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     setTurnCount(undoIndex);
     setGameOver(false);
     setWinner(null);
-    setSelectedTile(null);
     setTouchPreviewTile(null);
     setHoverTile(null);
-    setLookingAtStrike(false);
     setMessage(`${playerName(snap.player)}'s turn · move undone`);
     playSound("select");
     if (autoRotate) {
@@ -2085,61 +1637,26 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     }
   };
 
-  const cancelSelection = () => {
-    setSelectedTile(null);
-    setTouchPreviewTile(null);
-    setHoverTile(null);
-    setLookingAtStrike(false);
-    setMessage(`${playerName(currentPlayer)}'s turn`);
-  };
-
-  const toggleLookAtStrike = () => {
-    if (!polyData) return;
-    if (!lookingAtStrike && strikeTarget !== null) {
-      rotateToFace(polyData.facePositions[strikeTarget]);
-      setLookingAtStrike(true);
-    } else if (selectedTile !== null) {
-      rotateToFace(polyData.facePositions[selectedTile]);
-      setLookingAtStrike(false);
-    }
-  };
-
   const redCount = tileStates.filter((s) => s === "red").length;
   const blueCount = tileStates.filter((s) => s === "blue").length;
-  const humanToMove =
-    screen === "game" && !gameOver && typeOf(currentPlayer) === "human";
   const isTouchDevice =
     typeof window !== "undefined" &&
     window.matchMedia &&
     window.matchMedia("(hover: none)").matches;
 
   const statusText = (() => {
-    if (gameOver) return `${playerName(winner)} wins in ${turnCount} turns!`;
-    if (aiThinking) return message;
-    if (!humanToMove) return message;
-    if (selectedTile === null)
-      return `${playerName(currentPlayer)}'s turn: pick one of your tiles`;
+    if (gameOver || aiThinking || !humanToMove) return message;
     const verb = isTouchDevice ? "Tap" : "Click";
-    return strikeTarget !== null
-      ? `${verb} a green tile to move, or the orange ring to eliminate`
-      : `${verb} a green tile to move`;
+    return `${message}. ${verb} a green tile to grow.`;
   })();
 
   const previewLabel = (() => {
     if (!preview) return null;
-    const parts = [];
-    if (preview.kind === "move") {
-      parts.push(
-        preview.captured > 0
-          ? `Move · captures ${preview.captured}`
-          : "Move · no captures",
-      );
-    } else {
-      parts.push("Eliminate this tile");
-    }
-    if (preview.territory > 0) parts.push(`+${preview.territory} territory`);
-    if (preview.theirGain > 0)
-      parts.push(`${playerName(currentPlayer === "red" ? "blue" : "red")} +${preview.theirGain}`);
+    const parts = [
+      preview.captured > 0 ? `Grow · captures ${preview.captured}` : "Grow",
+    ];
+    if (preview.eliminated > 0) parts.push(`echo removes ${preview.eliminated}`);
+    if (preview.endsGame && !preview.wins) parts.push("ends the game");
     return parts.join(" · ");
   })();
 
@@ -2253,40 +1770,29 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
               {aiThinking && <ThinkingDots />}
             </div>
 
-            {/* Selection help */}
-            {selectedTile !== null && humanToMove && (
+            {/* Rules reminder */}
+            {humanToMove && (
               <div className="card p-3 text-xs text-gray-300 space-y-2">
                 <div className="flex items-start gap-2">
                   <Swatch className="bg-green-500" />
                   <span>
-                    <b className="text-white">Move</b> to a green tile. Hover
+                    <b className="text-white">Grow</b> onto a green tile. Hover
                     one to see what it captures.
                   </span>
                 </div>
                 <div className="flex items-start gap-2">
-                  <Swatch className="bg-orange-500 ring-2 ring-white/80" />
-                  {strikeTarget !== null ? (
-                    <span>
-                      <b className="text-white">Eliminate</b> the ringed orange
-                      tile on the far side of the sphere.
-                    </span>
-                  ) : (
-                    <span>
-                      No elimination from this tile: the tile opposite it is
-                      already taken.
-                    </span>
-                  )}
+                  <Swatch className="bg-red-300" />
+                  <span>
+                    Empty areas touching only your tiles become yours.
+                  </span>
                 </div>
-                {strikeTarget !== null && (
-                  <button
-                    onClick={toggleLookAtStrike}
-                    className="btn-secondary w-full text-xs py-2"
-                  >
-                    {lookingAtStrike
-                      ? "↩ Back to my tile"
-                      : "🔭 Show elimination target"}
-                  </button>
-                )}
+                <div className="flex items-start gap-2">
+                  <Swatch className="bg-orange-500" />
+                  <span>
+                    <b className="text-white">Echo:</b> each captured tile
+                    removes the empty tile opposite it.
+                  </span>
+                </div>
               </div>
             )}
 
@@ -2300,14 +1806,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                 >
                   ↶ Undo
                 </button>
-                {selectedTile !== null && !gameOver && (
-                  <button
-                    onClick={cancelSelection}
-                    className="btn-secondary flex-1 text-sm py-2"
-                  >
-                    ✕ Cancel
-                  </button>
-                )}
               </div>
             </div>
 
@@ -2342,14 +1840,10 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                 <LegendItem className="bg-red-500" label="Red" />
                 <LegendItem className="bg-blue-500" label="Blue" />
                 <LegendItem className="bg-gray-300" label="Empty" />
-                <LegendItem className="bg-yellow-400" label="Selected" />
-                <LegendItem className="bg-green-500" label="Move" />
-                <LegendItem className="bg-orange-500" label="Eliminate" />
-                <LegendItem
-                  className="bg-red-300"
-                  label="Would flip"
-                  wide
-                />
+                <LegendItem className="bg-green-500" label="Can grow" />
+                <LegendItem className="bg-red-300" label="Would capture" />
+                <LegendItem className="bg-orange-500" label="Echo hole" />
+                <LegendItem className="bg-gray-700" label="Hole" />
               </div>
             </div>
           </div>
@@ -2411,7 +1905,8 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                   {playerName(winner)} wins!
                 </div>
                 <div className="text-xs text-gray-400 mt-1">
-                  {turnCount} turns · {redCount} red vs {blueCount} blue
+                  {redCount} red vs {blueCount} blue · {turnCount} turns
+                  {redCount === blueCount && " · Blue wins ties"}
                 </div>
                 <div className="flex gap-2 mt-3">
                   <button
@@ -2423,7 +1918,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                   {canUndo && (
                     <button
                       onClick={undo}
-                      className="btn-secondary text-sm py-2 px-3"
+                      className="btn-secondary text-sm py-2 px-3 whitespace-nowrap"
                     >
                       ↶ Undo
                     </button>
@@ -2442,7 +1937,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
             {screen === "game" && !gameOver && (
               <div className="hidden lg:block absolute bottom-4 left-1/2 -translate-x-1/2 glass px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
                 <span className="text-gray-300 text-xs">
-                  🖱️ Drag or use arrow keys to rotate • Click tiles to play
+                  🖱️ Drag or use arrow keys to rotate • Click a green tile to grow
                 </span>
               </div>
             )}
@@ -2460,29 +1955,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
           >
             ↶ Undo
           </button>
-          {selectedTile !== null && humanToMove ? (
-            <>
-              <button
-                onClick={cancelSelection}
-                className="btn-secondary text-xs py-2 px-3"
-              >
-                ✕
-              </button>
-              <button
-                onClick={toggleLookAtStrike}
-                disabled={strikeTarget === null}
-                className="btn-secondary flex-1 text-xs py-2 px-2 whitespace-nowrap"
-              >
-                {strikeTarget === null
-                  ? "No elimination"
-                  : lookingAtStrike
-                    ? "↩ Back to my tile"
-                    : "🔭 Elimination target"}
-              </button>
-            </>
-          ) : (
-            <div className="flex-1" />
-          )}
+          <div className="flex-1" />
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
             className="icon-btn"
@@ -2511,7 +1984,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                 <span className="text-gradient-blue">Blue</span>
               </div>
               <div className="text-gray-400 text-sm mt-1">
-                A territory game played on a sphere
+                Grow, enclose, and echo across a sphere
               </div>
             </div>
 
@@ -2626,26 +2099,6 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
                     className="input-range w-full"
                   />
                 </div>
-                <div>
-                  <div className="text-xs text-gray-400 mb-1">
-                    Elimination aim
-                  </div>
-                  <Segmented
-                    value={menu.exactElimination}
-                    onChange={(exactElimination) =>
-                      setMenuField({ exactElimination })
-                    }
-                    options={[
-                      { value: true, label: "🎯 Exact" },
-                      { value: false, label: "📍 Nearest" },
-                    ]}
-                  />
-                  <div className="text-[11px] text-gray-500 mt-1">
-                    {menu.exactElimination
-                      ? "Only the tile directly opposite can be eliminated."
-                      : "If the opposite tile is taken, the nearest empty one is used."}
-                  </div>
-                </div>
               </div>
             </details>
 
@@ -2693,30 +2146,27 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
               </button>
             </div>
             <ol className="space-y-3 text-sm text-gray-300">
-              <HelpStep n={1} color="#fbbf24" title="Pick a tile">
-                On your turn, choose one of your tiles. It turns yellow.
+              <HelpStep n={1} color="#22c55e" title="Grow">
+                On your turn, claim one empty tile next to any of your tiles.
+                That's the only move.
               </HelpStep>
-              <HelpStep n={2} color="#22c55e" title="Move">
-                Slide it to a green neighbour. Every enemy tile touching the
-                spot you land on switches to your colour.
+              <HelpStep n={2} color="#a855f7" title="Capture">
+                Any empty area that touches only your tiles becomes yours.
               </HelpStep>
-              <HelpStep n={3} color="#f97316" title="…or eliminate">
-                Instead of moving, remove the empty tile directly opposite
-                yours on the far side of the sphere (marked with a ring). It's
-                gone for the rest of the game.
+              <HelpStep n={3} color="#f97316" title="Echo">
+                Every tile you capture removes the empty tile directly
+                opposite it on the sphere. Removed tiles are holes for the rest
+                of the game.
               </HelpStep>
-              <HelpStep n={4} color="#a855f7" title="Claim territory">
-                Any empty area that only touches your tiles becomes yours.
-              </HelpStep>
-              <HelpStep n={5} color="#ef4444" title="Win">
-                Leave your opponent with no move and no elimination on their
-                turn.
+              <HelpStep n={4} color="#ef4444" title="Win">
+                When the player to move has nowhere to grow, the game ends.
+                Most tiles wins. Red moves first, so Blue wins a tie.
               </HelpStep>
             </ol>
             <div className="mt-4 p-3 rounded-xl bg-white/5 text-xs text-gray-400 space-y-1">
               <div>
-                👆 {isTouchDevice ? "Tap" : "Hover"} a green or orange tile to
-                preview what it does
+                👆 {isTouchDevice ? "Tap" : "Hover"} a green tile to preview
+                what it captures and which tiles its echo removes
                 {isTouchDevice ? ", then tap again to play it." : "."}
               </div>
               <div>🌐 Drag to turn the sphere. Arrow keys work too.</div>
