@@ -6,6 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import * as THREE from "three";
+import MapView from "./MapView";
 import {
   buildAntipodes,
   growthMoves,
@@ -381,6 +382,32 @@ const SIZE_OPTIONS = [
 ];
 
 const PREVIEW_COLORS = { red: 0xfca5a5, blue: 0x93c5fd };
+
+// Red starts at the top of the sphere (+y), Blue at the bottom
+const HOME_RED = [0, 1, 0];
+
+function ViewSwitch({ view, onChange, compact }) {
+  const views = [
+    { v: "globe", icon: "🌐", label: "Globe" },
+    { v: "map", icon: "🗺️", label: "Map" },
+    { v: "halves", icon: "🌓", label: "Halves" },
+  ];
+  return (
+    <div className="segmented" role="group" aria-label="Board view">
+      {views.map(({ v, icon, label }) => (
+        <button
+          key={v}
+          onClick={() => onChange(v)}
+          className={`segmented-btn ${compact ? "text-[11px] px-2 py-1.5" : "text-xs"} ${view === v ? "segmented-on" : ""}`}
+          aria-pressed={view === v}
+          title={`${label} view`}
+        >
+          {icon} {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 const MENU_DEFAULTS = {
   mode: "computer",
@@ -979,6 +1006,44 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
     previewRef.current = preview;
   }, [preview]);
 
+  // Colour of a tile, shared by the globe and the flat views
+  const tileColor = useCallback(
+    (faceIdx) => {
+      const state = tileStates[faceIdx];
+      let c = COLORS.empty;
+      if (state === "red") c = COLORS.red;
+      else if (state === "blue") c = COLORS.blue;
+      else if (state === "eliminated") c = COLORS.eliminated;
+      else if (growable.has(faceIdx)) c = COLORS.validMove;
+      // Preview: what the hovered growth would capture, and the echo holes
+      if (preview && faceIdx === preview.target) c = 0x4ade80;
+      else if (preview) {
+        const gainer = preview.changes.get(faceIdx);
+        if (gainer) c = PREVIEW_COLORS[gainer];
+        else if (preview.holes.has(faceIdx)) c = COLORS.eliminatable;
+      }
+      return c;
+    },
+    [tileStates, growable, preview],
+  );
+
+  // Which view of the board: 3D globe, flat map, or two halves
+  const [view, setView] = useState(() => {
+    try {
+      return localStorage.getItem("redvsblue-view") || "globe";
+    } catch (e) {
+      return "globe";
+    }
+  });
+  const changeView = (v) => {
+    setView(v);
+    setHoverTile(null);
+    setTouchPreviewTile(null);
+    try {
+      localStorage.setItem("redvsblue-view", v);
+    } catch (e) {}
+  };
+
   // Screen position for the floating preview label
   useEffect(() => {
     if (
@@ -1036,36 +1101,15 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
         }
       }
 
-      // Calculate target color
-      let targetHex = COLORS.empty;
-      if (state === "red") {
-        targetHex = COLORS.red;
-      } else if (state === "blue") {
-        targetHex = COLORS.blue;
-      } else if (state === "eliminated") {
-        targetHex = COLORS.eliminated;
-      } else if (growable.has(faceIdx)) {
-        targetHex = COLORS.validMove;
-      }
-      // Preview: what the hovered growth would capture, and the echo holes
-      if (preview && faceIdx === preview.target) {
-        targetHex = 0x4ade80;
-      } else if (preview) {
-        const gainer = preview.changes.get(faceIdx);
-        if (gainer) targetHex = PREVIEW_COLORS[gainer];
-        else if (preview.holes.has(faceIdx)) targetHex = COLORS.eliminatable;
-      }
-
-      anim.targetColor.setHex(targetHex);
+      anim.targetColor.setHex(tileColor(faceIdx));
     });
 
     prevTileStatesRef.current = [...tileStates];
   }, [
     tileStates,
-    growable,
+    tileColor,
     polyData,
     spawnParticles,
-    preview,
   ]);
 
   // Animation loop for smooth color transitions and pulse effects
@@ -1809,6 +1853,9 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
               </div>
             </div>
 
+            {/* Board view */}
+            <ViewSwitch view={view} onChange={changeView} />
+
             {/* Quick toggles */}
             <div className="flex gap-2">
               <button
@@ -1872,8 +1919,38 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
               onTouchEnd={handleTouchEnd}
             />
 
+            {/* Flat views */}
+            {screen === "game" && view !== "globe" && (
+              <MapView
+                view={view}
+                polyData={polyData}
+                tileStates={tileStates}
+                colorFor={tileColor}
+                homeRed={HOME_RED}
+                preview={preview}
+                onHover={(i) => {
+                  if (!humanToMove) return;
+                  setHoverTile(i);
+                }}
+                onTileClick={(i, isTouch) => handleTileClick(i, isTouch)}
+              />
+            )}
+            {screen === "game" && view !== "globe" && preview && previewLabel && (
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none">
+                <div className="preview-chip chip-move">
+                  {preview.wins && <span className="mr-1">🏆 Winning move ·</span>}
+                  {previewLabel}
+                  {touchPreviewTile !== null && (
+                    <div className="text-[10px] font-medium opacity-80">
+                      Tap again to confirm
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Floating preview label */}
-            {screen === "game" && preview && chipPos && previewLabel && (
+            {screen === "game" && view === "globe" && preview && chipPos && previewLabel && (
               <div
                 className="absolute pointer-events-none -translate-x-1/2 -translate-y-full"
                 style={{ left: chipPos.x, top: chipPos.y - 4 }}
@@ -1934,7 +2011,7 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
             )}
 
             {/* Desktop hint */}
-            {screen === "game" && !gameOver && (
+            {screen === "game" && !gameOver && view === "globe" && (
               <div className="hidden lg:block absolute bottom-4 left-1/2 -translate-x-1/2 glass px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none">
                 <span className="text-gray-300 text-xs">
                   🖱️ Drag or use arrow keys to rotate • Click a green tile to grow
@@ -1955,7 +2032,9 @@ export default function RedVsBlueSphere({ mode, onReturnToMenu }) {
           >
             ↶ Undo
           </button>
-          <div className="flex-1" />
+          <div className="flex-1 min-w-0">
+            <ViewSwitch view={view} onChange={changeView} compact />
+          </div>
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
             className="icon-btn"

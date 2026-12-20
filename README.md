@@ -86,6 +86,7 @@ npm run preview
 - **Touch**: Swipe to rotate; tap a green tile to preview, tap again to grow
 - **Keyboard**: Use arrow keys or WASD to rotate
 - **Undo**: Takes back your last move
+- **Views**: Switch between **Globe** (3D), **Map** (the whole sphere unrolled into one oval) and **Halves** (each side's half of the sphere as a disc). You can play in any view.
 
 ### Game Settings
 
@@ -116,6 +117,7 @@ RedvsBlue/
 ├── src/
 │   ├── App.jsx          # Main game component (3D view, menus)
 │   ├── rules.js         # Game rules and computer opponents
+│   ├── MapView.jsx      # Flat Map and Halves views
 │   └── main.jsx         # React entry point
 ├── index.html           # HTML template
 ├── package.json         # Dependencies and scripts

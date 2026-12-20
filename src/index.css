@@ -549,3 +549,42 @@ details summary:hover {
         transform: translateY(0) scale(1);
     }
 }
+
+/* ============ Flat map views ============ */
+.map-view {
+    background: radial-gradient(ellipse at center, #141a2e 0%, #0b1020 70%);
+}
+
+.map-outline ellipse,
+.map-outline circle {
+    fill: #0b1020;
+    stroke: rgba(255, 255, 255, 0.18);
+    stroke-width: 0.8;
+}
+
+.map-tile {
+    stroke: #0b1020;
+    stroke-width: 0.9;
+    stroke-linejoin: round;
+    cursor: pointer;
+    transition: fill 0.2s;
+}
+
+.map-tile:hover {
+    filter: brightness(1.12);
+}
+
+.map-hole {
+    cursor: default;
+}
+
+.map-target {
+    stroke: #ffffff;
+    stroke-width: 1.6;
+}
+
+.map-caption text {
+    fill: #9ca3af;
+    font-size: 8px;
+    font-weight: 700;
+}
